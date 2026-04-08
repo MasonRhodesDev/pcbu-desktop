@@ -7,6 +7,17 @@ import PCBioUnlock
 import 'qrc:/ui/base'
 
 Form {
+    function selectedLinuxBindInterfaces() {
+        let result = [];
+        for(let i = 0; i < interfaceBindRepeater.count; i++) {
+            let item = interfaceBindRepeater.itemAt(i);
+            if(item && item.checked) {
+                result.push(item.interfaceName);
+            }
+        }
+        return result;
+    }
+
     RowLayout {
         id: settingsLayout
         anchors.fill: parent
@@ -114,6 +125,39 @@ Form {
                         id: ipSelectTextField
                         text: SettingsForm.GetSettings().serverIP
                         visible: SettingsForm.GetSettings().serverIP !== 'auto'
+                    }
+                    Label {
+                        text: QI18n.Get('linux_udp_bind')
+                        visible: SettingsForm.GetOperatingSystem() === 'Linux' && SettingsForm.GetSettings().serverIP === 'auto'
+                    }
+                    ButtonGroup {
+                        id: linuxBindModeGroup
+                    }
+                    RadioButton {
+                        id: bindAllInterfacesRadio
+                        text: QI18n.Get('all_interfaces')
+                        checked: SettingsForm.GetSettings().linuxBindMode !== 'selected'
+                        visible: SettingsForm.GetOperatingSystem() === 'Linux' && SettingsForm.GetSettings().serverIP === 'auto'
+                        ButtonGroup.group: linuxBindModeGroup
+                    }
+                    RadioButton {
+                        id: bindSelectedInterfacesRadio
+                        text: QI18n.Get('selected_interfaces')
+                        checked: SettingsForm.GetSettings().linuxBindMode === 'selected'
+                        visible: SettingsForm.GetOperatingSystem() === 'Linux' && SettingsForm.GetSettings().serverIP === 'auto'
+                        ButtonGroup.group: linuxBindModeGroup
+                    }
+                    Repeater {
+                        id: interfaceBindRepeater
+                        model: networkListModel
+                        delegate: CheckBox {
+                            required property string ifName
+                            required property string ifWithIp
+                            property string interfaceName: ifName
+                            text: ifWithIp
+                            visible: SettingsForm.GetOperatingSystem() === 'Linux' && SettingsForm.GetSettings().serverIP === 'auto' && bindSelectedInterfacesRadio.checked
+                            checked: SettingsForm.GetSettings().linuxBindInterfaces.indexOf(ifName) >= 0
+                        }
                     }
                 }
 
@@ -245,7 +289,13 @@ Form {
 
                 let settings = SettingsForm.GetSettings();
                 settings.serverIP = serverIp;
-                settings.serverMAC = serverIp === 'auto' ? networkListModel.get(ipSelectComboBox.currentIndex).macAddress : '';
+                settings.serverMAC = serverIp === 'auto'
+                        ? (SettingsForm.GetOperatingSystem() === 'Linux'
+                                ? ''
+                                : networkListModel.get(ipSelectComboBox.currentIndex).macAddress)
+                        : '';
+                settings.linuxBindMode = bindSelectedInterfacesRadio.checked ? 'selected' : 'all';
+                settings.linuxBindInterfaces = selectedLinuxBindInterfaces();
                 settings.pairingServerPort = pairingServerPortNum;
                 settings.unlockServerPort = unlockServerPortNum;
                 settings.clientSocketTimeout = clientSocketTimeoutNum;

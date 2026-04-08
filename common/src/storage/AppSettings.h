@@ -13,6 +13,8 @@ struct PCBUAppStorage {
   std::string language{};
   std::string serverIP{};
   std::string serverMAC{};
+  std::string linuxBindMode{};
+  std::vector<std::string> linuxBindInterfaces{};
   uint16_t pairingServerPort{};
   uint16_t unlockServerPort{};
   uint32_t clientSocketTimeout{};

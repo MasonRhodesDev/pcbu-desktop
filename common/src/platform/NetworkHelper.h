@@ -9,6 +9,7 @@ struct NetworkInterface {
   std::string ipAddress{};
   std::string macAddress{};
   std::string gateway{};
+  bool isDefaultRoute{};
 };
 
 class NetworkHelper {

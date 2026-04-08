@@ -3,6 +3,7 @@
 
 #include <QObject>
 #include <QtQmlIntegration>
+#include <QStringList>
 
 #include "installer/ServiceInstaller.h"
 #include "storage/AppSettings.h"
@@ -17,6 +18,9 @@ public:
     language = QString::fromUtf8(settings.language);
     serverIP = QString::fromUtf8(settings.serverIP);
     serverMAC = QString::fromUtf8(settings.serverMAC);
+    linuxBindMode = QString::fromUtf8(settings.linuxBindMode.empty() ? "all" : settings.linuxBindMode);
+    for(const auto &ifName : settings.linuxBindInterfaces)
+      linuxBindInterfaces.append(QString::fromUtf8(ifName));
     pairingServerPort = settings.pairingServerPort;
     unlockServerPort = settings.unlockServerPort;
     clientSocketTimeout = settings.clientSocketTimeout;
@@ -33,6 +37,10 @@ public:
     settings.language = language.toStdString();
     settings.serverIP = serverIP.toStdString();
     settings.serverMAC = serverMAC.toStdString();
+    settings.linuxBindMode = linuxBindMode.toStdString();
+    settings.linuxBindInterfaces.clear();
+    for(const auto &ifName : linuxBindInterfaces)
+      settings.linuxBindInterfaces.push_back(ifName.toStdString());
     settings.pairingServerPort = pairingServerPort;
     settings.unlockServerPort = unlockServerPort;
     settings.clientSocketTimeout = clientSocketTimeout;
@@ -49,6 +57,8 @@ public:
   QString language{};
   QString serverIP{};
   QString serverMAC{};
+  QString linuxBindMode{};
+  QStringList linuxBindInterfaces{};
   uint16_t pairingServerPort{};
   uint16_t unlockServerPort{};
   uint32_t clientSocketTimeout{};
@@ -62,6 +72,8 @@ public:
   Q_PROPERTY(QString language MEMBER language)
   Q_PROPERTY(QString serverIP MEMBER serverIP)
   Q_PROPERTY(QString serverMAC MEMBER serverMAC)
+  Q_PROPERTY(QString linuxBindMode MEMBER linuxBindMode)
+  Q_PROPERTY(QStringList linuxBindInterfaces MEMBER linuxBindInterfaces)
   Q_PROPERTY(uint16_t pairingServerPort MEMBER pairingServerPort)
   Q_PROPERTY(uint16_t unlockServerPort MEMBER unlockServerPort)
   Q_PROPERTY(uint32_t clientSocketTimeout MEMBER clientSocketTimeout)

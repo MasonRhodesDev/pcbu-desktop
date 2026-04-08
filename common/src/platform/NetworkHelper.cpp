@@ -1,9 +1,13 @@
 #include "NetworkHelper.h"
 
 #include <algorithm>
+#include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <regex>
+#include <sstream>
+#include <unordered_map>
 #include <spdlog/spdlog.h>
 
 #include "storage/AppSettings.h"
@@ -33,6 +37,66 @@
 
 std::regex g_LocalIPv4Regex(
     R"((^10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$)|(^172\.1[6-9]{1}[0-9]{0,1}\.[0-9]{1,3}\.[0-9]{1,3}$)|(^172\.2[0-9]{1}[0-9]{0,1}\.[0-9]{1,3}\.[0-9]{1,3}$)|(^172\.3[0-1]{1}[0-9]{0,1}\.[0-9]{1,3}\.[0-9]{1,3}$)|(^192\.168\.[0-9]{1,3}\.[0-9]{1,3}$))");
+
+#ifdef LINUX
+namespace {
+struct LinuxRouteInfo {
+  std::string gateway{};
+  bool isDefaultRoute{};
+  unsigned long metric{std::numeric_limits<unsigned long>::max()};
+};
+
+std::unordered_map<std::string, LinuxRouteInfo> ReadLinuxRoutes() {
+  std::unordered_map<std::string, LinuxRouteInfo> routes{};
+  std::ifstream routeFile("/proc/net/route");
+  if(!routeFile.is_open())
+    return routes;
+
+  std::string line{};
+  std::getline(routeFile, line); // header
+  while(std::getline(routeFile, line)) {
+    std::istringstream iss(line);
+    std::string iface{};
+    std::string destinationHex{};
+    std::string gatewayHex{};
+    std::string flagsHex{};
+    std::string refCnt{};
+    std::string use{};
+    std::string metricStr{};
+    std::string mask{};
+    std::string mtu{};
+    std::string window{};
+    std::string irtt{};
+    if(!(iss >> iface >> destinationHex >> gatewayHex >> flagsHex >> refCnt >> use >> metricStr >> mask >> mtu >> window >> irtt))
+      continue;
+
+    auto destination = std::stoul(destinationHex, nullptr, 16);
+    auto gateway = std::stoul(gatewayHex, nullptr, 16);
+    auto flags = std::stoul(flagsHex, nullptr, 16);
+    auto metric = std::stoul(metricStr, nullptr, 10);
+    constexpr unsigned long RTF_UP = 0x1;
+    constexpr unsigned long RTF_GATEWAY = 0x2;
+    if((flags & RTF_UP) == 0 || (flags & RTF_GATEWAY) == 0 || gateway == 0)
+      continue;
+
+    in_addr gatewayAddr{};
+    gatewayAddr.s_addr = htonl(static_cast<uint32_t>(gateway));
+    char gatewayBuffer[INET_ADDRSTRLEN]{};
+    if(inet_ntop(AF_INET, &gatewayAddr, gatewayBuffer, sizeof(gatewayBuffer)) == nullptr)
+      continue;
+
+    auto isDefaultRoute = destination == 0;
+    auto routeInfo = LinuxRouteInfo{gatewayBuffer, isDefaultRoute, metric};
+    auto it = routes.find(iface);
+    if(it == routes.end() || (routeInfo.isDefaultRoute && (!it->second.isDefaultRoute || routeInfo.metric < it->second.metric)) ||
+       (!it->second.isDefaultRoute && routeInfo.metric < it->second.metric)) {
+      routes[iface] = routeInfo;
+    }
+  }
+  return routes;
+}
+} // namespace
+#endif
 
 std::vector<NetworkInterface> NetworkHelper::GetLocalNetInterfaces() {
   std::vector<NetworkInterface> result{};
@@ -117,6 +181,16 @@ std::vector<NetworkInterface> NetworkHelper::GetLocalNetInterfaces() {
     }
   }
 
+#ifdef LINUX
+  auto routes = ReadLinuxRoutes();
+  for(auto &[ifName, netIf] : ifMap) {
+    if(routes.contains(ifName)) {
+      netIf.gateway = routes.at(ifName).gateway;
+      netIf.isDefaultRoute = routes.at(ifName).isDefaultRoute;
+    }
+  }
+#endif
+
   for(const auto &pair : ifMap)
     if(!pair.second.ipAddress.empty())
       result.emplace_back(pair.second);
@@ -127,6 +201,8 @@ std::vector<NetworkInterface> NetworkHelper::GetLocalNetInterfaces() {
     auto rank = 0;
     if(std::regex_match(netIf.ipAddress, g_LocalIPv4Regex))
       rank += 1000;
+    if(netIf.isDefaultRoute)
+      rank += 250;
     if(!netIf.gateway.empty())
       rank += 100;
     if(netIf.ipAddress.starts_with("192.168.") || netIf.ipAddress.starts_with("10."))
@@ -138,7 +214,8 @@ std::vector<NetworkInterface> NetworkHelper::GetLocalNetInterfaces() {
        netIf.ifName.contains("VirtualBox") || netIf.ifName.contains("Docker"))
       rank -= 100;
 #else
-    if(netIf.ifName.starts_with("vir") || netIf.ifName.starts_with("docker") || netIf.ifName.starts_with("ham") || netIf.ifName.starts_with("bridge"))
+    if(netIf.ifName.starts_with("vir") || netIf.ifName.starts_with("docker") || netIf.ifName.starts_with("ham") || netIf.ifName.starts_with("bridge") ||
+       netIf.ifName.starts_with("br-") || netIf.ifName.starts_with("veth"))
       rank -= 100;
 #endif
     return rank;
@@ -151,7 +228,8 @@ std::vector<NetworkInterface> NetworkHelper::GetLocalNetInterfaces() {
     return rankA > rankB;
   });
   for(const auto &netIf : result) {
-    spdlog::debug("Network interface: Name='" + netIf.ifName + "' IP='" + netIf.ipAddress + "' Gateway='" + netIf.gateway + "' Rank=" + std::to_string(rankIp(netIf)));
+    spdlog::debug("Network interface: Name='" + netIf.ifName + "' IP='" + netIf.ipAddress + "' Gateway='" + netIf.gateway + "' DefaultRoute='" +
+                  std::string(netIf.isDefaultRoute ? "true" : "false") + "' Rank=" + std::to_string(rankIp(netIf)));
   }
   return result;
 }
@@ -209,8 +287,14 @@ NetworkInterface NetworkHelper::GetSavedNetworkInterface() {
   NetworkInterface result{};
   auto localIfs = NetworkHelper::GetLocalNetInterfaces();
   auto settings = AppSettings::Get();
-  auto found = false;
   if(settings.serverIP == "auto") {
+#ifdef LINUX
+    if(!localIfs.empty())
+      result = localIfs[0];
+    else
+      spdlog::warn("Invalid server IP settings.");
+#else
+    auto found = false;
     for(const auto &netIf : localIfs) {
       if(netIf.macAddress == settings.serverMAC) {
         result = netIf;
@@ -224,6 +308,7 @@ NetworkInterface NetworkHelper::GetSavedNetworkInterface() {
       else
         spdlog::warn("Invalid server IP settings.");
     }
+#endif
   } else {
     result.ipAddress = settings.serverIP;
   }

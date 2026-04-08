@@ -1,4 +1,12 @@
 # PC Bio Unlock
+
+> [!NOTE]
+> Fork changes in this branch focus on Linux multi-interface reliability:
+> - Linux `Auto detect` no longer relies on a stale saved MAC as the primary interface choice.
+> - Linux route discovery now captures gateway/default-route information for saner interface ranking.
+> - UDP unlock broadcasts can bind to **all eligible interfaces** instead of a single guessed IP.
+> - A Linux setting is added to choose between binding UDP unlock traffic to **all** interfaces or only **selected** interfaces.
+
 This is the desktop app for PC Bio Unlock.  
 Get the mobile app:
 
